@@ -1,4 +1,6 @@
 #include "panel.h"
+#include <spdlog/fmt/bundled/format.h>
+#include <tracy/Tracy.hpp>
 #include "sidebar_icons.h"
 #include "preferences.h"
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -353,6 +355,7 @@ void Panel::wrapped(int x, int y, int maxWidth, const std::string &value, int si
     text(x, y + row * (size + 5), line, size, color);
 }
 void Panel::render(const PanelState &s) {
+    ZoneScopedN("Dashboard rendering");
     rect(0, 0, width, height, background);
     rect(0, 0, sidebarWidth, height, sidebarBackground);
     auto colorFor = [&](Command command, uint32_t normal) {
@@ -566,8 +569,7 @@ void Panel::render(const PanelState &s) {
     rounded(controlsLeft, speedY, controlsWidth, rowHeight, 8, surface);
     drawButton(Command::Slower, "-");
     drawButton(Command::Faster, "+");
-    char value[96];
-    std::snprintf(value, sizeof(value), "%.2f x", s.gain);
+    auto value = fmt::format(FMT_STRING("{:.2f} x"), s.gain);
     centered(controlsLeft + 70, speedY, controlsWidth - 140, rowHeight, value, bodySize, primary);
     label(Command::LimitOff, "Distance limit");
     segment(Command::LimitOff, "Off", Command::LimitOn, "On", s.distanceLimit);
@@ -575,7 +577,7 @@ void Panel::render(const PanelState &s) {
     rounded(controlsLeft, limitY, controlsWidth, rowHeight, 8, surface);
     drawButton(Command::LimitSmaller, "-");
     drawButton(Command::LimitLarger, "+");
-    std::snprintf(value, sizeof(value), "%.1f m", s.distanceLimitMeters);
+    value = fmt::format(FMT_STRING("{:.1f} m"), s.distanceLimitMeters);
     centered(controlsLeft + 70, limitY, controlsWidth - 140, rowHeight, value, bodySize,
              s.distanceLimit ? primary : secondary);
     label(Command::GravityOff, "Gravity");
@@ -584,7 +586,7 @@ void Panel::render(const PanelState &s) {
     rounded(controlsLeft, gravityY, controlsWidth, rowHeight, 8, surface);
     drawButton(Command::GravityWeaker, "-");
     drawButton(Command::GravityStronger, "+");
-    std::snprintf(value, sizeof(value), "%.1f m/s", s.gravityStrength);
+    value = fmt::format(FMT_STRING("{:.1f} m/s"), s.gravityStrength);
     const int unitWidth = textWidth(value, bodySize);
     const int unitLeft = controlsLeft + (controlsWidth - unitWidth - textWidth("2", 14)) / 2;
     const auto unitColor = s.gravity ? primary : secondary;
@@ -602,7 +604,7 @@ void Panel::render(const PanelState &s) {
         if (i)
             rect(left - 24, 596, 1, 34, 0x25282e);
         text(left, 600, labels[i], bodySize, secondary);
-        std::snprintf(value, sizeof(value), "%+.2f m", offsets[i]);
+        value = fmt::format(FMT_STRING("{:+.2f} m"), offsets[i]);
         text(left + 46, 596, value, 28, primary);
     }
     drawButton(Command::Reset, "RESET OFFSET");

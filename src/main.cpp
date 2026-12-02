@@ -1,4 +1,7 @@
 #include "playspace.h"
+#include "motion_history.h"
+#include <spdlog/fmt/bundled/format.h>
+#include <tracy/Tracy.hpp>
 #include "preferences.h"
 #include "setting_resets.h"
 #include "build_version.h"
@@ -257,7 +260,7 @@ class OpenVRSpaceAccess : public drag::SpaceAccess {
     std::optional<drag::RuntimeBoundsOrigins> boundsOrigins_;
     std::string readProblem_;
     int64_t lastReadAt_ = 0;
-    std::deque<MotionSample> motionHistory_;
+    MotionHistory<MotionSample, 180> motionHistory_;
     bool firstMismatchSaved_ = false;
     bool dragTraceActive_ = false;
     int64_t dragStartedAt_ = 0;
@@ -266,7 +269,8 @@ class OpenVRSpaceAccess : public drag::SpaceAccess {
     void writeMotionHistory(std::ostream &f) const {
         f << "[";
         bool first = true;
-        for (const auto &sample : motionHistory_) {
+        for (std::size_t i = 0; i < motionHistory_.size(); ++i) {
+            const auto &sample = motionHistory_[i];
             if (!first)
                 f << ",";
             first = false;
@@ -343,6 +347,7 @@ class OpenVRSpaceAccess : public drag::SpaceAccess {
     void recordMotion(uint32_t controller, bool inputOk, const vr::InputDigitalActionData_t &action,
                       const vr::TrackedDevicePose_t &hand, const vr::TrackedDevicePose_t &head,
                       const Session &session) {
+        ZoneScopedN("Tracking diagnostics");
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(
                               std::chrono::system_clock::now().time_since_epoch())
                               .count();
@@ -352,8 +357,6 @@ class OpenVRSpaceAccess : public drag::SpaceAccess {
              session.expected.universe, lastReadAt_,
              rawRead_ ? std::optional{rawRead_->pose} : std::nullopt,
              boundsOrigins_ ? std::optional{boundsOrigins_->after} : std::nullopt});
-        if (motionHistory_.size() > 180)
-            motionHistory_.pop_front();
         if (sessionlog::detailed() && time >= debugSampleAt_) {
             debugSampleAt_ = time + 100;
             std::ostringstream out;
@@ -650,6 +653,7 @@ struct Input {
         return ok;
     }
     bool poll(drag::Vec &hand, bool &tracked) {
+        ZoneScopedN("Controller input");
         d = {};
         r = {};
         g = {};
@@ -1019,6 +1023,7 @@ static int run(const fs::path &root, bool background) {
         bool previousTracked = false, previousPressed = false;
         uint32_t previousController = vr::k_unTrackedDeviceIndexInvalid;
         while (!stopping) {
+            ZoneScopedN("VR loop");
             const auto now = Clock::now();
             const double dt = std::chrono::duration<double>(now - last).count();
             last = now;
@@ -1226,19 +1231,17 @@ static int run(const fs::path &root, bool background) {
             const bool dashboard = o->IsDashboardVisible();
             if (tracked != previousTracked || input.controller != previousController ||
                 input.d.bState != previousPressed) {
-                std::ostringstream transition;
-                transition << std::boolalpha << "tracked=" << tracked
-                           << " controller=" << input.controller << " pressed=" << input.d.bState
-                           << " active=" << input.d.bActive << " dashboard=" << dashboard
-                           << " hand_result=" << input.controllerPose.eTrackingResult
-                           << " head_result=" << input.headPose.eTrackingResult;
-                sessionlog::info("input", transition.str());
+                sessionlog::info("input", fmt::format(
+                    FMT_STRING("tracked={} controller={} pressed={} active={} dashboard={} hand_result={} head_result={}"),
+                    tracked, input.controller, input.d.bState, input.d.bActive, dashboard,
+                    static_cast<int>(input.controllerPose.eTrackingResult),
+                    static_cast<int>(input.headPose.eTrackingResult)));
                 previousTracked = tracked;
                 previousController = input.controller;
                 previousPressed = input.d.bState;
             }
             if (dt > .05)
-                sessionlog::warn("timing", "Main loop interval_ms=" + std::to_string(dt * 1000.));
+                sessionlog::warn("timing", fmt::format(FMT_STRING("Main loop interval_ms={:.3f}"), dt * 1000.));
             spaceAccess.recordMotion(input.controller, inputOk, input.d, input.controllerPose,
                                      input.headPose, session);
             if (!inputOk) {
@@ -1251,6 +1254,7 @@ static int run(const fs::path &root, bool background) {
             } else
                 inputErrorLogged = false;
             if (now >= watchAt) {
+                ZoneScopedN("Playspace readback");
                 session.roomSetupActive(vr::VRApplications()->GetApplicationProcessId(
                                             "openvr.tool.steamvr_room_setup") != 0);
                 session.watch();
@@ -1270,8 +1274,11 @@ static int run(const fs::path &root, bool background) {
                 } else if (ps.notice == "Could not save preferences. Retrying; see the app log.")
                     ps.notice.clear();
             }
-            session.updateMotion(!dashboard && inputOk && input.d.bActive, input.d.bState, tracked,
-                                 hand, dt);
+            {
+                ZoneScopedN("Space drag and gravity");
+                session.updateMotion(!dashboard && inputOk && input.d.bActive, input.d.bState,
+                                     tracked, hand, dt);
+            }
             if (ps.enabled != session.enabled || ps.status != session.status) {
                 const auto message = "Movement " +
                                      std::string(session.enabled ? "enabled: " : "paused: ") +
@@ -1308,7 +1315,12 @@ static int run(const fs::path &root, bool background) {
                                 session.resynchronizing && session.needsRestore()});
                 statusAt = now + std::chrono::milliseconds(500);
             }
-            std::this_thread::sleep_until(now + std::chrono::milliseconds(10));
+            TracyPlot("VR loop work (ms)", (std::chrono::duration<double, std::milli>(Clock::now() - now).count()));
+            {
+                ZoneScopedN("Loop wait");
+                std::this_thread::sleep_until(now + std::chrono::milliseconds(10));
+            }
+            FrameMark;
         }
         cleanup();
         return 0;
@@ -1360,6 +1372,9 @@ int main(int argc, char **argv) {
         }
         sessionlog::start(stateDirectory() / "logs", build::full);
         log(std::string("Starting ") + build::full + "; pid=" + std::to_string(getpid()));
+        log(fmt::format(FMT_STRING("Build options: tracy={} mimalloc={} sanitizers={}"),
+                        FRAME_ENABLE_TRACY != 0, FRAME_USE_MIMALLOC != 0,
+                        FRAME_ENABLE_SANITIZERS != 0));
         struct utsname platform{};
         if (uname(&platform) == 0)
             sessionlog::info("platform", std::string(platform.sysname) + " " + platform.release +

@@ -1,5 +1,6 @@
 // Implementation of the overlay's Vulkan texture.
 #include "vk_texture.h"
+#include <tracy/Tracy.hpp>
 
 #include "openvr.h"
 
@@ -343,6 +344,7 @@ void OverlayTexture::destroy() {
 }
 
 bool OverlayTexture::update(uint64_t overlayHandle, const uint8_t* rgba, std::string& error) {
+    ZoneScopedN("Dashboard texture upload");
     if (!ready()) {
         error = "Texture has not been created";
         return false;

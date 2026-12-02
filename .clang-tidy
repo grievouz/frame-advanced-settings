@@ -1,0 +1,12 @@
+Checks: >-
+  -*,
+  clang-analyzer-core.*,
+  clang-analyzer-cplusplus.*,
+  bugprone-use-after-move,
+  bugprone-sizeof-expression,
+  bugprone-undefined-memory-manipulation,
+  performance-for-range-copy,
+  performance-unnecessary-copy-initialization
+WarningsAsErrors: '*'
+HeaderFilterRegex: '[/\\]src[/\\]'
+SystemHeaders: false

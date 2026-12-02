@@ -24,6 +24,7 @@ required=(
     update.sh licenses/nlohmann-json.txt
     contrib/wireplumber/90-frame-advanced-settings-mic.conf
     licenses/lucide.txt licenses/nanosvg.txt licenses/spdlog.txt licenses/spdlog-fmt.txt
+    licenses/glm.txt licenses/tracy.txt licenses/mimalloc.txt
 )
 for relative in "${required[@]}"; do
     [[ -f $package_root/$relative ]] || die "Package file missing: $relative"

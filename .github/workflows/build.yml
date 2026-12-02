@@ -15,6 +15,32 @@ permissions:
   contents: read
 
 jobs:
+  diagnostics:
+    name: Clang analysis and sanitizers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install analysis tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang-18 clang-tidy-18 libclang-rt-18-dev lua5.4
+      - name: Verify pinned dependencies
+        run: bash scripts/verify-dependencies.sh
+      - name: Build with analysis and runtime checks
+        run: |
+          cmake -S . -B build/diagnostics -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_BUILD_TYPE=Debug \
+            -DFRAME_BUILD_APP=ON -DBUILD_TESTING=ON \
+            -DFRAME_ENABLE_SANITIZERS=ON -DFRAME_ENABLE_CLANG_TIDY=ON
+          cmake --build build/diagnostics --parallel 2
+      - name: Run sanitized tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build/diagnostics --output-on-failure
   build:
     name: Linux ARM64 build and tests
     runs-on: ubuntu-24.04
@@ -78,3 +104,6 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - name: Check optional profiling and allocator build
+        # The release artifact above is the regular build, with both options off.
+        run: bash scripts/build.sh --tracy --mimalloc

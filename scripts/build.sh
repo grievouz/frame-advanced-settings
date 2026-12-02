@@ -3,22 +3,28 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/build-common.sh"
 test_only=false
 steam_build=OFF
+tracy=OFF
+mimalloc=OFF
 release_version=''
 while (( $# )); do
     case $1 in
         --test-only) test_only=true; shift ;;
         --steam) steam_build=ON; shift ;;
+        --tracy) tracy=ON; shift ;;
+        --mimalloc) mimalloc=ON; shift ;;
         --version)
             (( $# >= 2 )) || die '--version requires a version'
             release_version=$2
             valid_release_version "$release_version" || die 'Expected a version such as 0.1.0 or 0.2.0-beta.1'
             shift 2 ;;
         --help|-h)
-            printf '%s\n' 'Usage: bash build.sh [--test-only] [--steam] [--version VERSION]' \
+            printf '%s\n' 'Usage: bash build.sh [--test-only] [--steam] [--tracy] [--mimalloc] [--version VERSION]' \
                 'Run host tests, then build and package the ARM64 Steam Frame application.' \
                 'Hosts: x86_64 Linux or Windows Git Bash. Requires CMake 3.20+, Ninja, g++, curl, GNU readelf, tar, and sha256sum.' \
                 'Compiler extraction also needs xz on Linux or unzip on Windows.' \
                 '--steam disables the built-in release updater; Steam manages updates.' \
+                '--tracy enables on-demand CPU profiling through an SSH tunnel.' \
+                '--mimalloc uses the experimental allocator in the ARM64 app only.' \
                 '--version accepts 0.1.0 or 0.2.0-beta.1; omitted uses the CMake development version.'
             exit 0 ;;
         *) die "Unknown argument: $1" ;;
@@ -40,6 +46,7 @@ host_compiler=$(command -v g++)
 [[ ! -f $host_compiler.exe ]] || host_compiler=$host_compiler.exe
 run_cmake -S "$(native_path "$project_root")" -B "$(native_path "$host_build")" -G Ninja \
     -DFRAME_BUILD_APP=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Debug \
+    -DFRAME_ENABLE_TRACY=OFF -DFRAME_USE_MIMALLOC=OFF \
     "-DFRAME_STEAM_BUILD=$steam_build" \
     "-DFRAME_RELEASE_VERSION=$release_version" "-DCMAKE_CXX_COMPILER=$(native_path "$host_compiler")"
 run_cmake --build "$(native_path "$host_build")"
@@ -90,9 +97,15 @@ else
     printf '#!/usr/bin/env bash\nexec %q ranlib "$@"\n' "$zig" > "$ranlib_wrapper"
     chmod +x "$ar_wrapper" "$ranlib_wrapper"
 fi
+cross_options=("-DFRAME_ENABLE_TRACY=$tracy" "-DFRAME_USE_MIMALLOC=$mimalloc")
+if [[ $mimalloc == ON ]]; then
+    cross_options+=("-DCMAKE_C_COMPILER=$(native_path "$zig")" -DCMAKE_C_COMPILER_ARG1=cc
+        '-DCMAKE_C_FLAGS=-target aarch64-linux-gnu.2.35')
+fi
 run_cmake -S "$(native_path "$project_root")" -B "$(native_path "$cross_build")" -G Ninja \
     -UCMAKE_CXX_ARCHIVE_CREATE -UCMAKE_CXX_ARCHIVE_FINISH \
     -DFRAME_BUILD_APP=ON -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release \
+    "${cross_options[@]}" \
     "-DFRAME_STEAM_BUILD=$steam_build" \
     "-DFRAME_RELEASE_VERSION=$release_version" \
     -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
@@ -112,6 +125,11 @@ printf '%s  frame-advanced-settings\n' "${binary_hash%% *}" > "$package_root/fra
 licenses=$package_root/licenses
 mkdir -p -- "$licenses"
 for dependency in openvr stb spdlog; do
+    cp -- "$project_root/vendor/$dependency/LICENSE" "$licenses/$dependency.txt"
+done
+cp -- "$project_root/vendor/glm/copying.txt" "$licenses/glm.txt"
+# Keep the package complete when switching optional builds in the same build folder.
+for dependency in tracy mimalloc; do
     cp -- "$project_root/vendor/$dependency/LICENSE" "$licenses/$dependency.txt"
 done
 cp -- "$project_root/vendor/vulkan/LICENSE.md" "$licenses/vulkan.txt"
