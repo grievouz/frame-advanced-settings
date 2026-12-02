@@ -321,8 +321,8 @@ struct State {
                 const auto lost = dropped.load();
                 if (lost != reportedDrops &&
                     (std::chrono::steady_clock::now() >= nextLossReport || !haveEntry)) {
-                    const auto warning = "Queue overloaded; dropped " + std::to_string(lost) +
-                                         " records in this session (oldest first)";
+                    const auto warning = fmt::format(
+                        FMT_STRING("Queue overloaded; dropped {} records in this session (oldest first)"), lost);
                     if (fileUsable)
                         logger->warn(record(++sequence, "warn", "logging", warning, false,
                                             limits.recordBytes, build, pid));
@@ -335,9 +335,9 @@ struct State {
                 if (!entry.console.empty())
                     std::fprintf(stderr, "[frame-advanced-settings] %s\n", entry.console.c_str());
                 if (stop) {
-                    const auto summary =
-                        "Session ended; dropped_records=" + std::to_string(dropped.load()) +
-                        "; truncated_records=" + std::to_string(truncated.load());
+                    const auto summary = fmt::format(
+                        FMT_STRING("Session ended; dropped_records={}; truncated_records={}"),
+                        dropped.load(), truncated.load());
                     if (fileUsable)
                         logger->info(record(++sequence, "info", "session", summary, false,
                                             limits.recordBytes, build, pid));

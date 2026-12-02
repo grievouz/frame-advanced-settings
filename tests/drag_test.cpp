@@ -14,6 +14,14 @@ int main() {
     using namespace drag;
     Transform base;
     base.t = {4, 2, -1};
+    Transform cycle{{{0, 0, 1}, {1, 0, 0}, {0, 1, 0}}, {2, -3, 4}};
+    check(cycle.valid() && length(cycle.rotate({1, 2, 3}) - Vec{3, 1, 2}) < 1e-12,
+          "row-major rotation preserves all three axes with GLM");
+    check(length(cycle.inversePoint(cycle.point({1, 2, 3})) - Vec{1, 2, 3}) < 1e-12,
+          "three-axis rotated translation round trip");
+    Transform reflection;
+    reflection.r[0][0] = -1;
+    check(!reflection.valid(), "orthogonal reflection is not a valid tracking rotation");
     Engine e;
     check(!e.sample(true, true, {0, 1, 0}, base, .01), "held input at launch cannot move");
     e.sample(false, true, {}, base, .01);

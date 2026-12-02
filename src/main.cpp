@@ -1231,19 +1231,17 @@ static int run(const fs::path &root, bool background) {
             const bool dashboard = o->IsDashboardVisible();
             if (tracked != previousTracked || input.controller != previousController ||
                 input.d.bState != previousPressed) {
-                std::ostringstream transition;
-                transition << std::boolalpha << "tracked=" << tracked
-                           << " controller=" << input.controller << " pressed=" << input.d.bState
-                           << " active=" << input.d.bActive << " dashboard=" << dashboard
-                           << " hand_result=" << input.controllerPose.eTrackingResult
-                           << " head_result=" << input.headPose.eTrackingResult;
-                sessionlog::info("input", transition.str());
+                sessionlog::info("input", fmt::format(
+                    FMT_STRING("tracked={} controller={} pressed={} active={} dashboard={} hand_result={} head_result={}"),
+                    tracked, input.controller, input.d.bState, input.d.bActive, dashboard,
+                    static_cast<int>(input.controllerPose.eTrackingResult),
+                    static_cast<int>(input.headPose.eTrackingResult)));
                 previousTracked = tracked;
                 previousController = input.controller;
                 previousPressed = input.d.bState;
             }
             if (dt > .05)
-                sessionlog::warn("timing", "Main loop interval_ms=" + std::to_string(dt * 1000.));
+                sessionlog::warn("timing", fmt::format(FMT_STRING("Main loop interval_ms={:.3f}"), dt * 1000.));
             spaceAccess.recordMotion(input.controller, inputOk, input.d, input.controllerPose,
                                      input.headPose, session);
             if (!inputOk) {

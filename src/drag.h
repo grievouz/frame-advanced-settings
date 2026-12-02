@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <glm/geometric.hpp>
+#include <glm/mat3x3.hpp>
+#include <glm/matrix.hpp>
 
 namespace drag {
 struct Vec {
@@ -17,7 +20,7 @@ inline Vec operator*(Vec a, double b) {
     return {a.x * b, a.y * b, a.z * b};
 }
 inline double length(Vec a) {
-    return std::sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+    return glm::length(glm::dvec3{a.x, a.y, a.z});
 }
 inline bool finite(Vec a) {
     return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z);
@@ -25,15 +28,19 @@ inline bool finite(Vec a) {
 struct Transform {
     double r[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     Vec t;
+    glm::dmat3 rotation() const {
+        // OpenVR/our saved diagnostics are row-major; GLM constructors take columns.
+        return {{r[0][0], r[1][0], r[2][0]},
+                {r[0][1], r[1][1], r[2][1]},
+                {r[0][2], r[1][2], r[2][2]}};
+    }
     Vec rotate(Vec p) const {
-        return {r[0][0] * p.x + r[0][1] * p.y + r[0][2] * p.z,
-                r[1][0] * p.x + r[1][1] * p.y + r[1][2] * p.z,
-                r[2][0] * p.x + r[2][1] * p.y + r[2][2] * p.z};
+        const auto v = rotation() * glm::dvec3{p.x, p.y, p.z};
+        return {v.x, v.y, v.z};
     }
     Vec unrotate(Vec p) const {
-        return {r[0][0] * p.x + r[1][0] * p.y + r[2][0] * p.z,
-                r[0][1] * p.x + r[1][1] * p.y + r[2][1] * p.z,
-                r[0][2] * p.x + r[1][2] * p.y + r[2][2] * p.z};
+        const auto v = glm::transpose(rotation()) * glm::dvec3{p.x, p.y, p.z};
+        return {v.x, v.y, v.z};
     }
     Vec point(Vec p) const { return rotate(p) + t; }
     Vec inversePoint(Vec p) const { return unrotate(p - t); }
@@ -48,18 +55,15 @@ struct Transform {
     bool valid() const {
         if (!finite(t))
             return false;
+        const auto basis = rotation();
+        const auto gram = glm::transpose(basis) * basis;
         for (int i = 0; i < 3; i++)
             for (int j = 0; j < 3; j++) {
-                double v = 0;
-                for (int k = 0; k < 3; k++)
-                    v += r[k][i] * r[k][j];
+                const double v = gram[i][j];
                 if (!std::isfinite(v) || std::abs(v - (i == j ? 1. : 0.)) > .002)
                     return false;
             }
-        double det = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1]) -
-                     r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0]) +
-                     r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
-        return std::abs(det - 1) < .002;
+        return std::abs(glm::determinant(basis) - 1) < .002;
     }
 };
 inline bool near(const Transform &a, const Transform &b, double eps = .0005) {
