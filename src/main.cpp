@@ -1,4 +1,5 @@
 #include "playspace.h"
+#include "motion_history.h"
 #include <spdlog/fmt/bundled/format.h>
 #include <tracy/Tracy.hpp>
 #include "preferences.h"
@@ -259,7 +260,7 @@ class OpenVRSpaceAccess : public drag::SpaceAccess {
     std::optional<drag::RuntimeBoundsOrigins> boundsOrigins_;
     std::string readProblem_;
     int64_t lastReadAt_ = 0;
-    std::deque<MotionSample> motionHistory_;
+    MotionHistory<MotionSample, 180> motionHistory_;
     bool firstMismatchSaved_ = false;
     bool dragTraceActive_ = false;
     int64_t dragStartedAt_ = 0;
@@ -268,7 +269,8 @@ class OpenVRSpaceAccess : public drag::SpaceAccess {
     void writeMotionHistory(std::ostream &f) const {
         f << "[";
         bool first = true;
-        for (const auto &sample : motionHistory_) {
+        for (std::size_t i = 0; i < motionHistory_.size(); ++i) {
+            const auto &sample = motionHistory_[i];
             if (!first)
                 f << ",";
             first = false;
@@ -355,8 +357,6 @@ class OpenVRSpaceAccess : public drag::SpaceAccess {
              session.expected.universe, lastReadAt_,
              rawRead_ ? std::optional{rawRead_->pose} : std::nullopt,
              boundsOrigins_ ? std::optional{boundsOrigins_->after} : std::nullopt});
-        if (motionHistory_.size() > 180)
-            motionHistory_.pop_front();
         if (sessionlog::detailed() && time >= debugSampleAt_) {
             debugSampleAt_ = time + 100;
             std::ostringstream out;
