@@ -1,4 +1,5 @@
 #include "panel.h"
+#include <tracy/Tracy.hpp>
 #include "sidebar_icons.h"
 #include "preferences.h"
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -353,6 +354,7 @@ void Panel::wrapped(int x, int y, int maxWidth, const std::string &value, int si
     text(x, y + row * (size + 5), line, size, color);
 }
 void Panel::render(const PanelState &s) {
+    ZoneScopedN("Dashboard rendering");
     rect(0, 0, width, height, background);
     rect(0, 0, sidebarWidth, height, sidebarBackground);
     auto colorFor = [&](Command command, uint32_t normal) {

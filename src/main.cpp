@@ -1,4 +1,6 @@
 #include "playspace.h"
+#include <spdlog/fmt/bundled/format.h>
+#include <tracy/Tracy.hpp>
 #include "preferences.h"
 #include "setting_resets.h"
 #include "build_version.h"
@@ -343,6 +345,7 @@ class OpenVRSpaceAccess : public drag::SpaceAccess {
     void recordMotion(uint32_t controller, bool inputOk, const vr::InputDigitalActionData_t &action,
                       const vr::TrackedDevicePose_t &hand, const vr::TrackedDevicePose_t &head,
                       const Session &session) {
+        ZoneScopedN("Tracking diagnostics");
         const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(
                               std::chrono::system_clock::now().time_since_epoch())
                               .count();
@@ -650,6 +653,7 @@ struct Input {
         return ok;
     }
     bool poll(drag::Vec &hand, bool &tracked) {
+        ZoneScopedN("Controller input");
         d = {};
         r = {};
         g = {};
@@ -1019,6 +1023,7 @@ static int run(const fs::path &root, bool background) {
         bool previousTracked = false, previousPressed = false;
         uint32_t previousController = vr::k_unTrackedDeviceIndexInvalid;
         while (!stopping) {
+            ZoneScopedN("VR loop");
             const auto now = Clock::now();
             const double dt = std::chrono::duration<double>(now - last).count();
             last = now;
@@ -1251,6 +1256,7 @@ static int run(const fs::path &root, bool background) {
             } else
                 inputErrorLogged = false;
             if (now >= watchAt) {
+                ZoneScopedN("Playspace readback");
                 session.roomSetupActive(vr::VRApplications()->GetApplicationProcessId(
                                             "openvr.tool.steamvr_room_setup") != 0);
                 session.watch();
@@ -1270,8 +1276,11 @@ static int run(const fs::path &root, bool background) {
                 } else if (ps.notice == "Could not save preferences. Retrying; see the app log.")
                     ps.notice.clear();
             }
-            session.updateMotion(!dashboard && inputOk && input.d.bActive, input.d.bState, tracked,
-                                 hand, dt);
+            {
+                ZoneScopedN("Space drag and gravity");
+                session.updateMotion(!dashboard && inputOk && input.d.bActive, input.d.bState,
+                                     tracked, hand, dt);
+            }
             if (ps.enabled != session.enabled || ps.status != session.status) {
                 const auto message = "Movement " +
                                      std::string(session.enabled ? "enabled: " : "paused: ") +
@@ -1308,7 +1317,12 @@ static int run(const fs::path &root, bool background) {
                                 session.resynchronizing && session.needsRestore()});
                 statusAt = now + std::chrono::milliseconds(500);
             }
-            std::this_thread::sleep_until(now + std::chrono::milliseconds(10));
+            TracyPlot("VR loop work (ms)", (std::chrono::duration<double, std::milli>(Clock::now() - now).count()));
+            {
+                ZoneScopedN("Loop wait");
+                std::this_thread::sleep_until(now + std::chrono::milliseconds(10));
+            }
+            FrameMark;
         }
         cleanup();
         return 0;
@@ -1360,6 +1374,9 @@ int main(int argc, char **argv) {
         }
         sessionlog::start(stateDirectory() / "logs", build::full);
         log(std::string("Starting ") + build::full + "; pid=" + std::to_string(getpid()));
+        log(fmt::format(FMT_STRING("Build options: tracy={} mimalloc={} sanitizers={}"),
+                        FRAME_ENABLE_TRACY != 0, FRAME_USE_MIMALLOC != 0,
+                        FRAME_ENABLE_SANITIZERS != 0));
         struct utsname platform{};
         if (uname(&platform) == 0)
             sessionlog::info("platform", std::string(platform.sysname) + " " + platform.release +
